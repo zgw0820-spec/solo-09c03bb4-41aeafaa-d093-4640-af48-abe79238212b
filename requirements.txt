@@ -1,0 +1,7 @@
+# Runtime dependencies for the two FastAPI services (pinned to the versions
+# validated in the delivery self-test; Python 3.11, linux x86_64).
+numpy==2.2.6
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+pydantic==2.14.4

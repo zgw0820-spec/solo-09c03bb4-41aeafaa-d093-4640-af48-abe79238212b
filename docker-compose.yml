@@ -1,0 +1,77 @@
+# Two ends of the work-order prefill handoff system:
+#   prefill : independent NumPy prefill process, streams KV batches (NDJSON)
+#   decode  : public FastAPI /complete API; orchestrates handoff/takeover and
+#             runs greedy decoding.
+#
+# Quick start:
+#   docker compose up --build
+#   bash examples/curl_normal.sh
+#   bash examples/curl_delayed_tail.sh
+#   .venv/bin/python examples/demo_client.py   # or python examples/demo_client.py in a venv
+services:
+  prefill:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: workorder-prefill:latest
+    container_name: workorder-prefill
+    command:
+      - uvicorn
+      - app.prefill_server:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+    ports:
+      # Exposed on the host for direct inspection / examples.
+      - "127.0.0.1:8001:8001"
+    environment:
+      - OMP_NUM_THREADS=1
+      - OPENBLAS_NUM_THREADS=1
+      - MKL_NUM_THREADS=1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=3).status == 200 else 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 8s
+    restart: unless-stopped
+
+  decode:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: workorder-prefill:latest
+    container_name: workorder-decode
+    command:
+      - uvicorn
+      - app.api_server:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - PREFILL_BASE_URL=http://prefill:8001
+      - OMP_NUM_THREADS=1
+      - OPENBLAS_NUM_THREADS=1
+      - MKL_NUM_THREADS=1
+    depends_on:
+      prefill:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 8s
+    restart: unless-stopped
