@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 
 from . import config
 from .model import CausalLM
@@ -63,7 +63,10 @@ async def healthz() -> dict:
         "service": "decode-api",
         "prefill_base_url": config.prefill_base_url(),
         "model_loaded": model is not None,
+        # Frozen at process load: replacing the on-disk weights file does not
+        # change what a running instance reports here or in /complete.
         "model": model.model_info() if model is not None else None,
+        "weights_sha256": model.weights_sha256() if model is not None else None,
     }
 
 
@@ -101,8 +104,8 @@ def _resolve_tokens(req: CompleteRequest, model: CausalLM) -> tuple[list[int], i
 
 
 @app.post("/complete", response_model=CompleteResponse)
-async def complete(req: CompleteRequest) -> CompleteResponse:
-    model: CausalLM = app.state.model
+async def complete(req: CompleteRequest, request: Request) -> CompleteResponse:
+    model: CausalLM = request.app.state.model
     tokens, unknown_chars = _resolve_tokens(req, model)
 
     if len(tokens) > config.MAX_PROMPT_TOKENS:
@@ -132,7 +135,7 @@ async def complete(req: CompleteRequest) -> CompleteResponse:
         disconnect_after_batches=req.prefill_options.disconnect_after_batches,
     )
 
-    client: httpx.AsyncClient = app.state.http
+    client: httpx.AsyncClient = request.app.state.http
 
     def stream_factory(payload: dict) -> HttpPrefillStream:
         return HttpPrefillStream(client, payload)

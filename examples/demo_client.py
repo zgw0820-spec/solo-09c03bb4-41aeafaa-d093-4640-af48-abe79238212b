@@ -85,6 +85,15 @@ def main() -> int:
 
             print(f"  status={data['status']}")
             print(f"  message={data['status_message']}")
+            print(
+                "  weights: "
+                f"verified={data.get('weights_verified')} "
+                f"reused={data.get('weights_reused')} "
+                f"fallback_reason={data.get('fallback_reason')} "
+                f"decode_sha={data.get('decode_weights_sha256')} "
+                f"prefill_sha={data.get('prefill_weights_sha256')} "
+                f"unverified_batches_ignored={data.get('unverified_batches_ignored', 0)}"
+            )
             print(f"  reused_prompt_tokens={data['reused_prompt_tokens']}  "
                   f"recomputed_prompt_tokens={data['recomputed_prompt_tokens']}  "
                   f"batches={data['batches_received']}/{data['batches_expected']}  "

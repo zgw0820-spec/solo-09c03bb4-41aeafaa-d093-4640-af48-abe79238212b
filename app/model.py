@@ -125,17 +125,30 @@ class KVCache:
 class CausalLM:
     """Fixed-weight decoder-only transformer with tied input/output embeddings."""
 
-    def __init__(self, cfg: ModelConfig, weights: dict[str, np.ndarray], weights_path: str | Path | None = None):
+    def __init__(
+        self,
+        cfg: ModelConfig,
+        weights: dict[str, np.ndarray],
+        weights_path: str | Path | None = None,
+        weights_digest: str | None = None,
+    ):
         self.cfg = cfg
         self.w = weights
         self.weights_path = Path(weights_path) if weights_path is not None else None
-        self._sha256: str | None = None
+        # The digest is frozen at load time: replacing the weights file on
+        # disk afterwards must never change what this already-loaded instance
+        # reports as the weights it actually computed with.
+        self._sha256: str | None = weights_digest
         self._validate_weights()
 
     # ------------------------------------------------------------------ load
     @classmethod
     def load(cls, path: str | Path) -> "CausalLM":
         path = Path(path)
+        # Hash the file *before* reading it, then freeze the digest inside the
+        # instance.  A later ``model_weights.npz`` replacement on disk does not
+        # affect this value: it is the summary of the bytes actually read in.
+        file_digest = cls._hash_file(path)
         with np.load(path, allow_pickle=False) as data:
             cfg_raw = json.loads(str(data["config_json"]))
             cfg = ModelConfig(**cfg_raw)
@@ -147,18 +160,40 @@ class CausalLM:
                 if arr.dtype != np.float64:
                     arr = arr.astype(np.float64)
                 weights[key] = np.ascontiguousarray(arr, dtype=np.float64)
-        return cls(cfg, weights, weights_path=path)
+        return cls(cfg, weights, weights_path=path, weights_digest=file_digest)
+
+    @staticmethod
+    def _hash_file(path: Path) -> str:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+
+    def _in_memory_digest(self) -> str:
+        """Digest of the weight arrays actually held in memory.
+
+        Fallback for instances built without a source file (tests).  It hashes
+        the config and every array's raw float64 bytes in a fixed key order,
+        so it is deterministic for the same in-memory weights.
+        """
+        h = hashlib.sha256()
+        h.update(json.dumps(asdict(self.cfg), sort_keys=True).encode("utf-8"))
+        for key in sorted(self.w):
+            arr = np.ascontiguousarray(self.w[key], dtype=np.float64)
+            h.update(key.encode("utf-8"))
+            h.update(str(arr.shape).encode("utf-8"))
+            h.update(arr.tobytes(order="C"))
+        return h.hexdigest()
 
     def weights_sha256(self) -> str:
+        """Full sha256 hex digest of the weights this instance loaded.
+
+        Frozen at construction/load time: swapping the file on disk after the
+        model is loaded does not change the returned digest.
+        """
         if self._sha256 is None:
-            if self.weights_path is None or not self.weights_path.exists():
-                self._sha256 = "unavailable"
-            else:
-                h = hashlib.sha256()
-                with self.weights_path.open("rb") as fh:
-                    for block in iter(lambda: fh.read(1 << 20), b""):
-                        h.update(block)
-                self._sha256 = h.hexdigest()
+            self._sha256 = self._in_memory_digest()
         return self._sha256
 
     def model_info(self) -> dict[str, Any]:

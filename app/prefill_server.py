@@ -24,7 +24,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 
 from . import config
@@ -63,7 +63,10 @@ async def healthz() -> dict:
         "status": "ok",
         "service": "prefill",
         "model_loaded": model is not None,
+        # The digest is frozen when the process loaded its weights; replacing
+        # the on-disk file afterwards does not change this report.
         "model": model.model_info() if model is not None else None,
+        "weights_sha256": model.weights_sha256() if model is not None else None,
     }
 
 
@@ -80,8 +83,8 @@ def _chunk_bounds(total: int, batch_size: int) -> list[tuple[int, int]]:
 
 
 @app.post("/prefill/stream")
-async def prefill_stream(req: PrefillStreamRequest) -> StreamingResponse:
-    model: CausalLM = app.state.model
+async def prefill_stream(req: PrefillStreamRequest, request: Request) -> StreamingResponse:
+    model: CausalLM = request.app.state.model
     tokens = req.tokens
     bounds = _chunk_bounds(len(tokens), req.batch_size)
     started = time.perf_counter()
@@ -89,6 +92,18 @@ async def prefill_stream(req: PrefillStreamRequest) -> StreamingResponse:
     async def envelopes() -> AsyncIterator[bytes]:
         cache = KVCache(model.cfg)
         last_logits = None
+        # The very first frame identifies the weights this process actually
+        # loaded (digest frozen at process startup).  The decode side must
+        # confirm this digest matches its own loaded weights before reusing
+        # any KV/logits from this stream.
+        weights_digest = model.weights_sha256()
+        meta = {
+            "type": "meta",
+            "request_id": req.request_id,
+            "model_name": model.cfg.model_name,
+            "weights_sha256": weights_digest,
+        }
+        yield (json_dumps(meta) + "\n").encode("utf-8")
         try:
             for seq, (start, end) in enumerate(bounds):
                 # Simulated transport drop: emit exactly N batches then close
@@ -135,6 +150,9 @@ async def prefill_stream(req: PrefillStreamRequest) -> StreamingResponse:
                     "seq": seq,
                     "start": start,
                     "end": end,
+                    # Stamped on every frame so a mismatch is detectable even
+                    # if the leading meta frame is lost or untrusted.
+                    "weights_sha256": weights_digest,
                     "layers": encode_kv_batch(chunk_k, chunk_v),
                     "tail_logits": encode_array(logits),
                 }
@@ -147,6 +165,7 @@ async def prefill_stream(req: PrefillStreamRequest) -> StreamingResponse:
                 "batch_size": req.batch_size,
                 "num_batches": len(bounds),
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+                "weights_sha256": weights_digest,
                 "last_logits": encode_array(last_logits),
             }
             yield (json_dumps(done) + "\n").encode("utf-8")

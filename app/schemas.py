@@ -94,4 +94,36 @@ class CompleteResponse(BaseModel):
     continuation_text: str
     text_unknown_chars: int = 0
     prefill_error: str | None = None
+    # Weight-version handoff gate (new in the mixed-weights fix).  The
+    # request body and the three ``status`` values are unchanged.
+    weights_verified: bool = Field(
+        ...,
+        description="Whether the prefill stream's weights digest was confirmed "
+        "equal to the weights the decode process actually loaded.",
+    )
+    weights_reused: bool = Field(
+        ...,
+        description="Whether any remote KV/logits were reused (only possible "
+        "after a positive digest match).",
+    )
+    fallback_reason: str | None = Field(
+        None,
+        description="Why reuse was not complete: weights_mismatch, "
+        "weights_unconfirmed, wait_timeout or stream_disconnect.",
+    )
+    decode_weights_sha256: str = Field(
+        ...,
+        description="First 16 hex chars of the digest of the weights the decode "
+        "process loaded (frozen at load time).",
+    )
+    prefill_weights_sha256: str | None = Field(
+        None,
+        description="First 16 hex chars of the digest claimed by the prefill "
+        "stream, when any frame identified it.",
+    )
+    unverified_batches_ignored: int = Field(
+        0,
+        description="KV batches received before the weights digest could be "
+        "verified; never applied to the cache.",
+    )
     model: dict

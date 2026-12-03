@@ -95,6 +95,22 @@ def main() -> int:
         },
     )
 
+    # Mixed-version handoff: used against the optional ``--profile mixed``
+    # Compose pair, where the prefill process loads a different weight file.
+    # No fault hooks are needed: the weight-version gate detects the digest
+    # mismatch on the first frame and the decode process re-prefills the
+    # whole prompt locally (reused=0, recomputed=prompt length).
+    write_json(
+        examples / "requests" / "mixed_version.json",
+        {
+            "request_id": "example-mixed-version",
+            "tokens": short_ids,
+            "max_new_tokens": 24,
+            "prefill_wait_ms": 3000,
+            "batch_size": 8,
+        },
+    )
+
     # Keep the short prompt text next to the requests for reference.
     (examples / "short_workorder_prompt.txt").write_text(SHORT_PROMPT, encoding="utf-8")
     return 0

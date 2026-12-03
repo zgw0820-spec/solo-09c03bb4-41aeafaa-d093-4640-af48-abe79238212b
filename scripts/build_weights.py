@@ -5,12 +5,18 @@ the single source of truth for both services, the reference CLI and tests)::
 
     .venv/bin/python scripts/build_weights.py
 
+A second, deliberately different weight set (same shapes/dtype, different
+seed) can be generated to exercise the mixed-version handoff protection::
+
+    .venv/bin/python scripts/build_weights.py --seed 73 --out app/weights/model_weights_v2.npz
+
 The initialization is deterministic (pinned seed) and uses float64.  No
 training is involved: the task contract is a *fixed-weight* toy model used to
 validate the prefill/KV-handoff mechanics and exact greedy consistency.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from dataclasses import asdict
@@ -25,8 +31,8 @@ from app.model import ModelConfig  # noqa: E402
 from app.tokenizer import VOCAB_SIZE  # noqa: E402
 
 
-def build() -> Path:
-    cfg = ModelConfig(vocab_size=VOCAB_SIZE)
+def build(seed: int = 41, out_path: Path | None = None) -> Path:
+    cfg = ModelConfig(vocab_size=VOCAB_SIZE, seed=seed)
     rng = np.random.default_rng(cfg.seed)
     d = cfg.d_model
     h = cfg.mlp_hidden
@@ -61,7 +67,9 @@ def build() -> Path:
     w["ln_f_g"] = np.ones(d, dtype=np.float64)
     w["ln_f_b"] = np.zeros(d, dtype=np.float64)
 
-    out_path = REPO_ROOT / "app" / "weights" / "model_weights.npz"
+    if out_path is None:
+        out_path = REPO_ROOT / "app" / "weights" / "model_weights.npz"
+    out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(
         out_path,
@@ -77,5 +85,23 @@ def build() -> Path:
     return out_path
 
 
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Build fixed toy-model weights.")
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=41,
+        help="RNG seed (41 reproduces the committed model_weights.npz).",
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output .npz path (defaults to app/weights/model_weights.npz).",
+    )
+    return p.parse_args()
+
+
 if __name__ == "__main__":
-    build()
+    args = parse_args()
+    build(seed=args.seed, out_path=args.out)
